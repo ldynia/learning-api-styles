@@ -171,7 +171,8 @@ docker compose exec client bash -c "tshark --read-file ${PCAP} -Y tcp | grep -E 
 echo "Test pcap has first packet tcp [SYN]"
 docker compose exec client bash -c "tshark --read-file ${PCAP} -Y tcp | head -1 | grep --quiet '\[SYN\]'"
 echo "Test pcap has next to last packet tcp [FIN, ACK]"
-docker compose exec client bash -c "tshark --read-file ${PCAP} -Y tcp | tail -2 | head -1 | grep --quiet '\[FIN, ACK\]'"
+# Sometimes HTTP2 PING is placed after [FIN, ACK], so ignore it
+docker compose exec client bash -c "tshark --read-file ${PCAP} -Y 'tcp && !http2.type == 6' | tail -2 | head -1 | grep --quiet '\[FIN, ACK\]'"
 # This test is flaky
 # echo "Test pcap has next to next to last packet tcp [FIN, ACK]"
 # docker compose exec client bash -c "tshark --read-file ${PCAP} -Y tcp | tail -3 | head -1 | grep --quiet '\[FIN, ACK\]'"
