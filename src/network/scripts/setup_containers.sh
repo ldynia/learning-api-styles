@@ -31,26 +31,26 @@ timeout 30 bash -c 'while true; do if docker compose ps -q server --filter statu
 echo "create_self_signed_root_ca_certificate"
 # tag::create_self_signed_root_ca_certificate[]
 docker compose exec server bash -c \
-       'openssl req -x509 -newkey rsa:3072 -days 3650 -nodes \
+       'openssl req -x509 -newkey rsa:3072 -sha384 -days 3650 -nodes \
        -keyout ca.key -out ca.crt -subj "/CN=example.com Root CA" \
        -addext "basicConstraints=critical,CA:TRUE" \
-       -addext "keyUsage=cRLSign,keyCertSign"'
+       -addext "keyUsage=critical,cRLSign,keyCertSign"'
 # end::create_self_signed_root_ca_certificate[]
 
 echo "create_issuing_ca_certificate_signing_request"
 # tag::create_issuing_ca_certificate_signing_request[]
 docker compose exec server bash -c \
-       'openssl req -new -newkey ec:<(openssl ecparam -name prime256v1) -nodes \
+       'openssl req -new -newkey ec:<(openssl ecparam -name secp384r1) -nodes \
        -keyout ica.key -out ica.csr -subj "/CN=example.com Issuing CA"'
 # end::create_issuing_ca_certificate_signing_request[]
 
 echo "sign_issuing_ca_certificate_signing_request"
 # tag::sign_issuing_ca_certificate_signing_request[]
 docker compose exec server bash -c \
-       'openssl x509 -req -CAcreateserial -days 365 \
+       'openssl x509 -req -CAcreateserial -sha384 -days 365 \
        -in ica.csr -out ica.crt -CA ca.crt -CAkey ca.key \
-       -extfile <(printf "basicConstraints=critical,CA:TRUE\n\
-       keyUsage=keyCertSign,cRLSign")'
+       -extfile <(printf "basicConstraints=critical,CA:TRUE,pathlen:0\n\
+       keyUsage=critical,keyCertSign,cRLSign")'
 # end::sign_issuing_ca_certificate_signing_request[]
 
 echo "print_issuing_ca_certificate"
@@ -67,7 +67,7 @@ docker compose exec server bash -c \
 echo "create_server_certificate_signing_request"
 # tag::create_server_certificate_signing_request[]
 docker compose exec server bash -c \
-       'openssl req -new -newkey ec:<(openssl ecparam -name prime256v1) -nodes \
+       'openssl req -new -newkey ec:<(openssl ecparam -name secp384r1) -nodes \
        -keyout server.key -out server.csr -subj "/CN=server" \
        -addext "subjectAltName=DNS:server"'
 # end::create_server_certificate_signing_request[]
@@ -75,10 +75,10 @@ docker compose exec server bash -c \
 echo "sign_server_certificate_signing_request"
 # tag::sign_server_certificate_signing_request[]
 docker compose exec server bash -c \
-       'openssl x509 -req -CAcreateserial -days 365 -copy_extensions copy \
+       'openssl x509 -req -CAcreateserial -sha384 -days 365 -copy_extensions copy \
        -in server.csr -out server.crt -CA ica.crt -CAkey ica.key \
        -extfile <(printf "basicConstraints=critical,CA:FALSE\n\
-       keyUsage=digitalSignature\nextendedKeyUsage=serverAuth")'
+       keyUsage=critical,digitalSignature\nextendedKeyUsage=serverAuth")'
 # end::sign_server_certificate_signing_request[]
 
 echo "create_server_certificate_chain"
