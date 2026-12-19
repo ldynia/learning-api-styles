@@ -412,7 +412,7 @@ Digital signatures, in turn, make use of hashing, so let's describe hashing firs
 
 A hash function[^12] is the main tool to provide cryptographic integrity.
 Such a function performs a mapping from an arbitrary-size input into a fixed-size output.
-Nowadays (2025), the output size ranges from 224 to 512 bits for the `SHA` (Secure Hash Algorithm) family of functions.
+Nowadays (2026), the output size ranges from 224 to 512 bits for the `SHA` (Secure Hash Algorithm) family of functions.
 The hash functions are designed to be one-way, meaning there is (currently) no known method of calculating input from the given output, except for brute-force trying all possible inputs.
 The result of the hash function is deterministic--given input always produces the same output.
 On the other hand, a small change in the input changes many bits of the output, known as the avalanche effect.
@@ -475,17 +475,18 @@ By definition, the top-level (root) CA certificate is self-signed, meaning the `
 
 The following block shows the creation of a self-signed root CA certificate for a fictitious `example.com` root CA uses [openssl](https://www.openssl.org) command line tool to create the private key (`ca.key`) and self-signed certificate (`ca.crt`), and sets `example.com Root CA` as the `Subject` name of the certificate.
 
-The CA also selects a public-key cryptography algorithm and the key length, in this example `rsa:3072`, and issues the certificate to be valid for `3650` days.[^16]
+The CA also selects a public-key cryptography algorithm and the key length, in this example `rsa:3072`, `SHA384` as the secure hash algorithm, and issues the certificate to be valid for `3650` days.[^16]
 The certificate extensions must be chosen to represent the role of this certificate.
 In this case, since the `Subject` is CA, it is marked as such using `CA:TRUE`.
+The `critical` values require the certificate to be rejected if the extension is not understood.
 The `cRLSign` and `keyCertSign` key usage values allow the `Subject` public key to be used for verifying certificate revocation lists,[^17] and signatures on certificates, respectively, both issued by the `Subject`.
 
 ```bash
 docker compose exec server bash -c \
-       'openssl req -x509 -newkey rsa:3072 -days 3650 -nodes \
+       'openssl req -x509 -newkey rsa:3072 -sha384 -days 3650 -nodes \
        -keyout ca.key -out ca.crt -subj "/CN=example.com Root CA" \
        -addext "basicConstraints=critical,CA:TRUE" \
-       -addext "keyUsage=cRLSign,keyCertSign"'
+       -addext "keyUsage=critical,cRLSign,keyCertSign"'
 ```
 
 Until now, we have a root CA certificate, but we are interested in obtaining a certificate for our server.
@@ -494,7 +495,7 @@ Nevertheless, this isn't done in practice.
 
 Any use of the private key creates a risk of leaking it.
 Therefore, the root CA minimizes the use of its private key, by storing it in a Hardware Security Module (HSM), in a safe, and employing additional physical security measures.
-Instead of directly issuing server certificates, the root CA will issue certificates for so-called issuing CAs, and only these issuing CAs will issue certificates for consumer servers.
+Instead of directly issuing server certificates, the root CA will issue certificates for so-called issuing CAs (also known as intermediate CAs), and only these issuing CAs will issue certificates for consumer servers.
 This will create a certificate chain of trust with the root CA as the trust anchor.
 
 The following block shows a certificate signing request performed by a issuing CA.
@@ -505,28 +506,27 @@ In our example, the issuing CA uses Elliptic Curve Cryptography (ECC), while the
 
 ```bash
 docker compose exec server bash -c \
-       'openssl req -new -newkey ec:<(openssl ecparam -name prime256v1) -nodes \
+       'openssl req -new -newkey ec:<(openssl ecparam -name secp384r1) -nodes \
        -keyout ica.key -out ica.csr -subj "/CN=example.com Issuing CA"'
 ```
 
 The following block shows the root CA signing the issuing CA certificate signing request.
-The CA decides about the validity period of the certificate, and since the issuing CA is still a CA, the root CA sets the `CA:TRUE`.
+The CA decides about the validity period of the certificate, and since the issuing CA is still a CA, the root CA sets the `CA:TRUE`, however it sets `pathlen:0` to restict the issuing CA from issuing certificates to subordinate CAs.
 The root CA sends the signed certificate (`ica.crt`) to the issuing CA.
 
 ```bash
 docker compose exec server bash -c \
-       'openssl x509 -req -CAcreateserial -days 365 \
+       'openssl x509 -req -CAcreateserial -sha384 -days 365 \
        -in ica.csr -out ica.crt -CA ca.crt -CAkey ca.key \
-       -extfile <(printf "basicConstraints=critical,CA:TRUE\n\
-       keyUsage=keyCertSign,cRLSign")'
+       -extfile <(printf "basicConstraints=critical,CA:TRUE,pathlen:0\n\
+       keyUsage=critical,keyCertSign,cRLSign")'
 ```
 
-At this point, as shown in the next block, the administrator of the server chooses an issuing CA, gener
-ates a certificate signing request (`server.csr`) for its server, and sends `server.csr` to the issuing CA for signing.
+At this point, as shown in the next block, the administrator of the server chooses an issuing CA, generates a certificate signing request (`server.csr`) for its server, and sends `server.csr` to the issuing CA for signing.
 
 ```bash
 docker compose exec server bash -c \
-       'openssl req -new -newkey ec:<(openssl ecparam -name prime256v1) -nodes \
+       'openssl req -new -newkey ec:<(openssl ecparam -name secp384r1) -nodes \
        -keyout server.key -out server.csr -subj "/CN=server" \
        -addext "subjectAltName=DNS:server"'
 ```
@@ -538,10 +538,10 @@ The issuing CA sends the signed certificate (`server.crt`) to the server adminis
 
 ```bash
 docker compose exec server bash -c \
-       'openssl x509 -req -CAcreateserial -days 365 -copy_extensions copy \
+       'openssl x509 -req -CAcreateserial -sha384 -days 365 -copy_extensions copy \
        -in server.csr -out server.crt -CA ica.crt -CAkey ica.key \
        -extfile <(printf "basicConstraints=critical,CA:FALSE\n\
-       keyUsage=digitalSignature\nextendedKeyUsage=serverAuth")'
+       keyUsage=critical,digitalSignature\nextendedKeyUsage=serverAuth")'
 ```
 
 The administrator of the server now has its private key (`server.key`), and three certificates that compose the chain.
@@ -601,18 +601,18 @@ Certificate:
         Subject: CN = server                     # <5>
         Subject Public Key Info:                 # <6>
             Public Key Algorithm: id-ecPublicKey
-                Public-Key: (256 bit)
+                Public-Key: (384 bit)
                 pub: 04:...:e2
-                ASN1 OID: prime256v1
-                NIST CURVE: P-256
+                ASN1 OID: secp384r1
+                NIST CURVE: P-384
         X509v3 extensions:                       # <7>
             X509v3 Basic Constraints: critical
                 CA:FALSE
-            X509v3 Key Usage:
+            X509v3 Key Usage: critical
                 Digital Signature
             X509v3 Extended Key Usage:
                 TLS Web Server Authentication
-    Signature Algorithm: ecdsa-with-SHA256       # <8>
+    Signature Algorithm: ecdsa-with-SHA384       # <8>
     Signature Value: 30:...:33                   # <9>
 ```
 
@@ -627,7 +627,7 @@ Certificate:
 5. The certificate is issued for the `Common Name` server.
 Normally, this would be a domain on which the web server is accessible, such as `www.example.com`.
 
-6. The server public key is of ECC type and uses the `P-256` (also known as `prime256v1`) elliptic curve.
+6. The server public key is of ECC type and uses the `P-384` (also known as `secp384r1`) elliptic curve.
 The `pub` field contains the server public key in a format of colon-separated hex bytes.
 
 7. The `X509v3` extensions confirm that the certificate is a server certificate.
@@ -637,7 +637,7 @@ In TLS version 1.3 the certificate is used only for authentication of the partie
 
 8. The `Signature Algorithm` refers to the algorithms used by the `Issuer` to sign this certificate.
 
-9. The `Signature Value` is the ECDSA (Elliptic Curve Digital Signature Algorithm) signature of the server certificate, hashed using `SHA256` and signed using the issuing CA private key.
+9. The `Signature Value` is the ECDSA (Elliptic Curve Digital Signature Algorithm) signature of the server certificate, hashed using `SHA384` and signed using the issuing CA private key.
 
 #### TCP ECHO Client with OpenSSL
 
@@ -837,7 +837,7 @@ bash tests/tcp_echo.sh netcat
 
 [^8]: The Alice and Bob users were introduced in the article by Rivest R. L., Shamir A., Adleman L. [A method for obtaining digital signatures and public-key cryptosystems](https://doi.org/10.1145/359340.359342) Communications of the ACM, Volume 21, Issue 2, Pages 120 - 126, 1978.
 
-[^9]: The number `p` is recommended to be 3072 or more bits long. However, by operating on the points of a mathematical object called an elliptic curve, instead of using natural numbers arithmetic, ECDH (Elliptic Curve Diffie-Hellman) reduces the number of bits required to achieve similar level of security by roughly one order of magnitude, to an estimated 256 bits. The elliptic curve-based methods are recommended by [NIST SP 800-78-5](https://csrc.nist.gov/pubs/sp/800/78/5/final), and currently supplemented by post-quantum resistant key establishment methods to form hybrid methods. You can find the history of security strength recommendations for cryptographic primitives at [https://www.keylength.com/en/compare](https://www.keylength.com/en/compare).
+[^9]: The number `p` is recommended to be 3072 or more bits long. However, by operating on the points of a mathematical object called an elliptic curve, instead of using natural numbers arithmetic, ECDH (Elliptic Curve Diffie-Hellman) reduces the number of bits required to achieve similar level of security by roughly one order of magnitude. The elliptic curve-based methods are recommended by [NIST SP 800-78-5](https://csrc.nist.gov/pubs/sp/800/78/5/final), and currently supplemented by post-quantum resistant key establishment methods to form hybrid methods. You can find the history of security strength recommendations for cryptographic primitives at [https://www.keylength.com/en/compare](https://www.keylength.com/en/compare).
 
 [^10]: The calculation of the discrete logarithm on a quantum computer isn't sufficiently difficult, and therefore DH isn't post-quantum secure. The term `post` refers to the era after the arrival of sufficiently large quantum computers, which will make insecure also other, less recommended public cryptography algorithms, like RSA. For a non-mathematical introduction to post-quantum cryptography see [Understanding and Explaining Post-Quantum Crypto with Cartoons](https://youtu.be/6qD-T1gjtKw).
 
